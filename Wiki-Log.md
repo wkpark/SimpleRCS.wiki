@@ -32,3 +32,18 @@ Append-only ingest history for this wiki.
 - Notes: Moved, not duplicated — the file no longer exists under
   `docs/` in the main repo. Benchmark scripts referenced from this page
   live in the main repo's `scripts/`, not in this wiki.
+
+## [2026-08-27] correction | Re-measured 5-1 after a commit() return-value fix
+
+- Source: re-run of `scripts/wiki_sqlite_bench.py` in the main repo, after
+  fixing `SimpleRCS.commit()` returning the whole stream instead of the
+  version string on in-memory (BytesIO) instances
+- Tier: Current analysis (measured, reproducible)
+- Created: n/a
+- Updated: [[Wiki Backend Design]] §5-1 table and commentary, §5-2 per-commit
+  timings
+- Notes: The old §5-1 numbers stored a full stream copy in the `version`
+  column, which inflated design B. Design B is in fact flat as the theory
+  predicts; the earlier "B gets slower than A" claim was a measurement
+  artifact and is now retracted in place. The page's conclusion (a single
+  BLOB column is good enough at wiki scale) is unchanged.
