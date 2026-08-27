@@ -47,3 +47,26 @@ Append-only ingest history for this wiki.
   predicts; the earlier "B gets slower than A" claim was a measurement
   artifact and is now retracted in place. The page's conclusion (a single
   BLOB column is good enough at wiki scale) is unchanged.
+
+## [2026-08-27] ingest | Write durability and crash recovery
+
+- Source: `simple_rcs/simple_rcs.py` `commit()` write path; RLIMIT_FSIZE
+  interruption sweep run against a real commit; GNU RCS 5.10.1 source
+  (`src/rcsedit.c`, `src/b-fro.c`, `src/base.h`) and its `ci`/`co` binaries;
+  git source (`lockfile.h`, `write-or-die.h`, `pack-write.c`, `object-file.c`);
+  Mercurial 7.2.4 source (`transaction.py`, `revlog.py`,
+  `revlogutils/deltas.py`) plus a 401-commit repo built by running hg from that
+  source tree
+- Tier: Current analysis (failure map and cross-system comparison are measured
+  and reproducible) + plan/proposal (options A/B/C and the recommendation are
+  not implemented)
+- Created: [[Write Durability]]
+- Updated: [[Home]] design-notes section
+- Notes: Every cross-system claim was read out of source or reproduced, not
+  recalled. Two things that contradicted the initial framing and were corrected
+  in place: RCS is a *hybrid* (trunk reverse-delta, branch forward-delta —
+  verified by inspecting a branched `,v`), and RCS's full rewrite is worse than
+  our tail rewrite on the bit-flip axis even though it is better on the crash
+  axis, because every commit passes the whole history through RAM and `rename()`
+  then makes the corruption atomic and undetectable. The `verify()` KeyError
+  found during this work is fixed separately in PR #17; the rest is unimplemented.

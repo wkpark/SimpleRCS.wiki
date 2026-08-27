@@ -23,6 +23,8 @@ SimpleRCS는 문서 하나를 관리하기 위한 초경량 스트림 기반 버
 
 - [[Wiki Backend Design]] — SimpleRCS를 위키 시스템의 버전 관리 엔진으로
   쓸 때 뭘 보강해야 하는지, DB 백엔드별 실측 포함
+- [[Write Durability]] — 커밋 도중 끊기면 어디까지 살릴 수 있나. RCS/git/hg
+  안전장치 비교와 저널 도입 검토
 
 ## English
 
