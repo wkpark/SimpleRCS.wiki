@@ -4,8 +4,10 @@
 
 ```
 simple_rcs/
-  simple_rcs.py          the core class (1,848 lines) — basically the library
+  simple_rcs.py          the core class (2,344 lines) — basically the library
   codec.py                format primitives (binary encoding, hashing, escaping)
+  matchers.py             diff backend registry (resolved at import, with fallback)
+  gitpatch.py             git-compatible binary patch output (export only)
   pydifflib.py             the production diff engine (StreamSequenceMatcher)
   pybsdiff.py              binary deltas (BSDIFF40-compatible)
   myersdiff.py             pure-Python Myers algorithm (reference/benchmark)
@@ -26,7 +28,7 @@ tools/
   bench_diff.py        diff-engine benchmark (time + memory)
   compare_memory_usage.py  memory-usage comparison utility
 
-tests/unit_tests/    pytest suite (61 tests)
+tests/unit_tests/    pytest suite (186 tests)
 docs/                 design/benchmark notes
 scripts/              one-off experimental benchmark scripts (e.g. wiki backend)
 ```
@@ -46,12 +48,31 @@ looks like this:
 | `sign_head(signer_callbacks)` | add a GPG signature to HEAD |
 | `verify(verifier_callbacks=None)` | verify the whole hash chain plus signatures |
 | `verify_block_signature(...)` | verify a single block's signature |
-| `get_content()` | return the raw stream content as bytes/text |
+| `get_content()` | return the whole stream as a string |
+| `get_bytes()` | return the whole stream verbatim as bytes (use this when `raw`/`base85` blocks are present) |
+
+The constructor also takes `durable` (default `True`) — whether commits on the
+file-path backend are fsynced.
 
 Internally, the part that matters most is the backward scan from the end
 of the stream (`_load_head`, `_get_prev_block`). It never loads the whole
 file into memory — it only reads the blocks it needs — so memory usage
-doesn't grow with history length.
+doesn't grow with history length. Block boundaries are located by the `ver @`
+marker and then decided by `@` parity ([Storage Format](Storage-Format-en)).
+
+The write side branches in `_rewrite_head`. A file-path store goes through
+`_atomic_rewrite_head` (copy the prefix, build a temp file, `os.replace`);
+memory and caller-owned streams go through `_rewrite_head_in_place`. Both
+commit paths (`commit`/`sign_head`) funnel through it, so the destructive
+write exists in exactly one place.
+
+## `gitpatch.py` — git-compatible binary patches
+
+Our storage format (BSDIFF inside blocks) is unreadable to any other tool.
+This module is the export path: it reconstructs both revisions and wraps them
+the way `git diff --binary` does — a `GIT binary patch` with a `literal`
+block, zlib-compressed and framed in git's base85 — so `git apply` can consume
+it. `tools/srcs_diff.py --binary` is the only caller.
 
 ## `codec.py` — stateless format primitives
 

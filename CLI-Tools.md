@@ -17,6 +17,11 @@ uv run tools/srcs_commit.py my_doc.txt -m "initial commit"
 - `-a/--author` — 기본값은 `$USER`
 - `--no-sign` — GPG 서명 끄기
 - `--binary` — 텍스트로 디코딩 가능해도 강제로 바이너리 커밋
+- `--encoding` — 바이너리 페이로드 인코딩. `base64`(기본) / `raw` / `base85`.
+  `raw`는 RCS식으로 바이트를 그대로 두고 블록 이스케이프에 맡긴다
+  (base64의 33% 대비 ~0.4% 오버헤드, 디코딩도 빠름). `base85`는 git의
+  알파벳을 쓴다. **`base64` 스트림만 이전 릴리스와 바이트 동일하다** —
+  `raw`/`base85` 블록은 simple-rcs 0.2.0이 읽지 못한다
 - `--srcs-dir` — 자동 배치 시 사용할 디렉토리 (기본 `.srcs`)
 
 파일을 먼저 바이트로 읽은 뒤, 첫 8KB 안에 NUL 바이트가 없고 UTF-8로
@@ -39,13 +44,27 @@ uv run tools/srcs_log.py my_doc.txt.srcs -n 5 --reverse --show-signature
 ## `srcs_diff.py` — 버전 간 diff
 
 ```bash
-uv run tools/srcs_diff.py my_doc.txt.srcs -r 1.1:1.3
-uv run tools/srcs_diff.py my_doc.txt.srcs --engine ses
+uv run tools/srcs_diff.py my_doc.txt -r 1.1:1.3
+uv run tools/srcs_diff.py my_doc.txt --engine ses
 ```
 
+- `content_file` (필수) — **추적 대상 원본 파일**이지 `.srcs` 파일이 아니다.
+  `<이름>.srcs`를 현재 디렉토리에서 찾고, 없으면 `.srcs/<이름>.srcs`를 쓴다.
+  `.srcs` 경로를 직접 주려면 두 번째 위치 인자로 넘긴다
+  (`srcs_log`/`srcs_verify`/`srcs_sign_head`는 반대로 `.srcs` 경로를 받고,
+  `srcs_blame`은 둘 다 받는다 — 통일돼 있지 않다)
 - `-r/--revision` — `'1.1'`(HEAD와 비교) 또는 `'1.1:1.2'`(두 버전 간)
 - `--engine` — `difflib`(기본) / `pydifflib` / `myers` / `ses` / `dmp`.
   `ses`/`dmp`는 Cython 확장을 빌드해뒀을 때만 동작
+- `--binary` — 바이너리 버전 쌍에 대해 `Binary files ... differ` 대신
+  **`git apply`가 읽을 수 있는 패치**를 출력한다 (`simple_rcs/gitpatch.py`).
+  `literal` 블록이라 변경분이 아니라 대상 파일 전체를 싣는다 — 우리 내부
+  BSDIFF 델타는 git의 pack-delta와 호환되지 않기 때문이다
+
+```bash
+uv run tools/srcs_diff.py logo.png -r 1.0:1.1 --binary > p.diff
+git apply p.diff      # git apply -R p.diff 로 되돌린다
+```
 
 엔진별 비교가 필요할 때, 즉 [[Diff Engines]]에서 설명한 여러 diff
 알고리즘을 실제로 눈으로 비교해보고 싶을 때 쓰는 도구다.

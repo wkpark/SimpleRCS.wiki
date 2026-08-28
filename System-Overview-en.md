@@ -41,14 +41,25 @@ When you call `commit()`:
 
 1. Read the current HEAD (full text)
 2. Compute the delta that turns the new content back into the old HEAD
-3. **Overwrite** the existing HEAD block with that delta (it stops being
+3. **Replace** the existing HEAD block with that delta (it stops being
    full text, becomes a delta)
-4. **Append** the new content as full text — this is the new HEAD
+4. Put the new content after it as full text — this is the new HEAD
 
-So every commit only touches two things: rewrite the last block, append a
-new one. Everything before that stays exactly where it already was in the
-file. There's never a full-history rewrite. The byte-level details live in
-[Storage Format](Storage-Format-en).
+So every commit changes two things: the last block, and a new one after it.
+Everything before that stays byte-identical. There's never a full-history
+rewrite.
+
+On a store opened by path, that result is installed **atomically**: the
+unchanged prefix is copied into a temp file beside the original, the new tail
+is appended, and `os.replace()` swaps it in. Nothing live is overwritten, so
+an interrupted commit costs the commit rather than the history — which matters
+with reverse deltas, where every older version is anchored on HEAD and a
+half-written HEAD takes all of them down **at once**. A `BytesIO` or a
+caller-supplied stream has nothing to rename over and keeps the in-place
+rewrite.
+
+The byte-level details live in [Storage Format](Storage-Format-en); the
+reasoning and measurements are in [Plan Atomic Commit](Plan-Atomic-Commit).
 
 ## Text and binary, one code path
 
@@ -84,6 +95,7 @@ like, is covered in [Diff Engines](Diff-Engines-en).
 | Delta direction | Reverse (HEAD=full) | Reverse (HEAD=full) | Snapshot (delta at pack time) | No delta |
 | Content types | Text + binary, same format | Text only | Anything (blob) | Anything |
 | Integrity | v2 hash chain + GPG | None | Content-addressable | Depends on DB |
+| Update atomicity | temp + rename (`O(δ)`) | temp + rename (`O(file)`) | Immutable objects + rename | Transaction |
 | HEAD lookup | O(1) | O(1) | O(1) | O(1) |
 | History lookup | O(k) backward scan | O(N) forward scan | O(log N) | O(1) |
 

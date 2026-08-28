@@ -17,6 +17,12 @@ uv run tools/srcs_commit.py my_doc.txt -m "initial commit"
 - `-a/--author` — defaults to `$USER`
 - `--no-sign` — skip GPG signing
 - `--binary` — force a binary commit even if the content is decodable as text
+- `--encoding` — how binary payloads are stored: `base64` (default), `raw` or
+  `base85`. `raw` is the RCS approach — keep the bytes and let the block's
+  escaping carry them — costing ~0.4% against base64's 33%, and decoding
+  faster. `base85` uses git's alphabet. **Only `base64` streams stay
+  byte-identical to earlier releases**; `raw` and `base85` blocks cannot be
+  read by simple-rcs 0.2.0
 - `--srcs-dir` — directory to use for auto-placement (default `.srcs`)
 
 The file is read as bytes first, then committed as text if there's no NUL
@@ -39,15 +45,29 @@ uv run tools/srcs_log.py my_doc.txt.srcs -n 5 --reverse --show-signature
 ## `srcs_diff.py` — diff between versions
 
 ```bash
-uv run tools/srcs_diff.py my_doc.txt.srcs -r 1.1:1.3
-uv run tools/srcs_diff.py my_doc.txt.srcs --engine ses
+uv run tools/srcs_diff.py my_doc.txt -r 1.1:1.3
+uv run tools/srcs_diff.py my_doc.txt --engine ses
 ```
 
+- `content_file` (required) — the **tracked file**, not the `.srcs` file. It
+  looks for `<name>.srcs` in the current directory, then `.srcs/<name>.srcs`.
+  Pass the `.srcs` path as the second positional argument to be explicit.
+  (`srcs_log`/`srcs_verify`/`srcs_sign_head` take the `.srcs` path instead,
+  and `srcs_blame` accepts either — the tools are not consistent about this)
 - `-r/--revision` — `'1.1'` (compare against HEAD) or `'1.1:1.2'`
   (compare two specific versions)
 - `--engine` — `difflib` (default) / `pydifflib` / `myers` / `ses` /
   `dmp`. The `ses`/`dmp` engines only work if the Cython extensions have
   been built
+- `--binary` — for a pair of binary revisions, emit a patch **`git apply` can
+  read** instead of `Binary files ... differ` (`simple_rcs/gitpatch.py`). It
+  is a `literal` block, so it carries the whole target file rather than the
+  change: our BSDIFF deltas are not compatible with git's pack-delta.
+
+```bash
+uv run tools/srcs_diff.py logo.png -r 1.0:1.1 --binary > p.diff
+git apply p.diff      # git apply -R p.diff to undo
+```
 
 This is the tool for actually eyeballing the difference between the diff
 algorithms discussed in [Diff Engines](Diff-Engines-en).

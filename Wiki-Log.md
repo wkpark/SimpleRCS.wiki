@@ -70,3 +70,33 @@ Append-only ingest history for this wiki.
   axis, because every commit passes the whole history through RAM and `rename()`
   then makes the corruption atomic and undetectable. The `verify()` KeyError
   found during this work is fixed separately in PR #17; the rest is unimplemented.
+
+## [2026-08-28] ingest | Atomic commit, and refreshing the core pages against source
+
+- Source: `simple_rcs/simple_rcs.py` (`_rewrite_head`, `_atomic_rewrite_head`,
+  `_copy_prefix`, constructor), `simple_rcs/codec.py` (`encode_binary`),
+  `simple_rcs/gitpatch.py`, each `tools/*.py` argparse block, CPython's
+  `shutil` (`_USE_CP_SENDFILE`), plus timing and crash-injection runs against
+  real stores. SimpleRCS PRs #19–#25.
+- Tier: Current system (implemented and merged; released as 0.2.6)
+- Created: [[Plan Atomic Commit]]
+- Updated: [[Storage Format]], [[Source Code Map]], [[System Overview]],
+  [[CLI Tools]] and their `-en` counterparts; [[Write Durability]] §8;
+  [[Home]]
+- Notes: The core pages had not been touched since the 2026-08-04 ingest and
+  had drifted in ways that mattered. [[Storage Format]] still described the
+  commit as an in-place `seek`/`write`/`truncate` over the live HEAD — that is
+  now only the memory/caller-stream path — and still documented the binary
+  field as `;base64,` when the tag is one of `raw`/`base64`/`base85`, escaping
+  is unconditional, and the length counts post-escape bytes. The `@` parity
+  rule that makes block framing decidable was not written down anywhere.
+  [[Source Code Map]] was missing `gitpatch.py` and `matchers.py`, `get_bytes()`,
+  and had stale counts (1,848 lines / 61 tests, now 2,344 / 186).
+  [[CLI Tools]] was missing `srcs_commit --encoding` and `srcs_diff --binary`.
+- Correction found while verifying: the [[CLI Tools]] `srcs_diff` examples were
+  wrong from the first ingest — they passed `my_doc.txt.srcs`, but the tool
+  resolves the *tracked* file name and would look for `my_doc.txt.srcs.srcs`.
+  Every command on the page was re-run before being written down; the
+  `--binary` example is a verified `git apply` / `git apply -R` round-trip.
+  The inconsistency it exposed (three tools take the `.srcs` path, two take the
+  tracked file, one takes either) is recorded rather than papered over.

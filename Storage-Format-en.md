@@ -18,7 +18,8 @@ v1 is the older, headerless format (see "How v1 differs" below).
 
 A block is a series of `key @value@;` lines, terminated by a blank line
 before the next block. The `@` character gets escaped as `@@` inside a
-value.
+value — **binary payloads included, with no exception**. See "Escaping and
+parity" below for why.
 
 ```
 ver @1.2@;
@@ -40,10 +41,26 @@ Field breakdown:
 - `delta` — this block holds a delta (the instructions to go from the next
   newer version back to this one)
 - `binary` — used instead of `text`/`delta` when the content is binary.
-  Format is `<length>;base64,<encoded data>`
+  Format is `<length>;<encoding>,<payload>`. The tag is one of `raw`,
+  `base64` or `base85`, and the length counts **the bytes actually on disk,
+  after escaping**, so a forward parser can skip the payload in one seek
 - `prev_hash`, `hash` — v2 only. Previous block's hash and this block's
   hash
 - `signature` — repeated once per GPG signature, if any are attached
+
+## Escaping and parity
+
+Escaping is a property of the **container**, not of the encoding. Every value
+doubles its `@`, including one whose alphabet cannot contain an `@` — the rule
+applies uniformly even where it is a no-op, as it is for `base64`. The encoding
+tag says only how the bytes were encoded; it says nothing about escaping.
+
+That buys one thing: every `@` inside a value appears an even number of times,
+so **an odd run of `@` is a delimiter**. A parser can decide a field boundary
+from either direction, which is what the backward scan for HEAD relies on.
+
+Without the rule a payload could imitate the block structure, since `base85`
+has `@` in its alphabet and `raw` carries arbitrary bytes verbatim.
 
 ## What the hash actually covers
 
@@ -60,31 +77,58 @@ so the hash has to stay the same, or the chain breaks.
 
 ## What happens on disk during a commit
 
-When `commit()` runs (inside `simple_rcs.py`'s commit method):
+`commit()` builds two blocks:
 
 1. Re-encode the current HEAD as a delta block (`_format_block` with
    `is_delta=True`)
 2. Encode the new content as a full-text block (`is_delta=False`)
-3. Seek the stream back to **where the old HEAD block started**
-   (`stream.seek(head_info["start"])`)
-4. Write "the re-encoded old HEAD" + "the new HEAD" **in a single
-   `write()` call**
-5. `truncate()` to drop whatever tail is left over
+
+How those get onto disk depends on the backend (`_rewrite_head`).
+
+### File-path backend — temp file plus `os.replace`
+
+1. Copy everything up to where the HEAD block starts — the **unchanged
+   prefix** — into a temp file beside the original
+2. Append "the re-encoded old HEAD" + "the new HEAD"
+3. `fsync` the temp file, when `durable` is set
+4. `os.replace()` it over the original, atomically
+5. `fsync` the directory, when `durable` is set
+
+Nothing live is ever overwritten. An interrupted commit costs the commit,
+not the history — which matters here more than usual: every older version is
+a reverse delta anchored on HEAD, so half-writing HEAD makes all of them
+unrecoverable **at once**.
+
+RCS uses the same temp-and-rename shape but re-serialises the whole `,v` per
+commit, because it stores HEAD **first** and a commit shifts everything after
+it. We store HEAD **last**, so the unchanged part is a prefix — copied as raw
+bytes, with no parsing and no re-serialisation. The reasoning and the
+measurements are in [[Plan Atomic Commit]].
+
+### Memory and caller-owned stream backends
+
+A `BytesIO`, or a file object the caller opened, has nothing to rename over,
+so it keeps the in-place rewrite:
 
 ```python
 self.stream.seek(self.head_info["start"])
-self.stream.write(old_block_bytes + new_block_bytes)
+self.stream.write(payload)
 self.stream.truncate()
 ```
 
-The code comments explain why it's one combined `write()` — splitting it
-into two writes would leave a half-finished state (old HEAD overwritten,
-new HEAD missing) if the process died in between.
+A `BytesIO` disappears with the process anyway, so durability is not a
+question being asked of it, and a caller-supplied stream has its lifetime
+owned by the caller.
 
-Net effect: **every commit rewrites exactly one block — the last one —
-and everything before that stays right where it already was in the
-file.** It looks like "keep appending to the end," but it's more precisely
-"replace the last block, then append a new one."
+### `durable`
+
+`SimpleRCS(path, durable=True)` is the default and fsyncs the temp file and
+the directory. The cost is dominated by those fsyncs rather than by the copy,
+so bulk work (benchmarks, migrations) can turn them off.
+
+Net effect: **every commit changes exactly one block — the last one — and
+everything before it stays byte-identical.** On the file-path backend that
+"stays" is achieved by leaving the original alone and building a copy.
 
 ## Snapshots
 
@@ -116,10 +160,16 @@ still exists in repository history (added and reverted as commits
 
 - **Text**: an RCS-style `diff -n` script — human-readable add/delete
   instructions.
-- **Binary**: a BSDIFF40-compatible patch, base64/base85-encoded and
-  embedded inside a text block. Since the patch format itself is
-  standard, it also interoperates with the native `bsdiff`/`bspatch`
-  tools if you have them.
+- **Binary**: a BSDIFF40-compatible patch, encoded as `raw`, `base64` or
+  `base85` and embedded in the block. Since the patch format itself is
+  standard, it also interoperates with the native `bsdiff`/`bspatch` tools
+  if you have them. `raw` is the RCS approach — keep the bytes and let the
+  escaping carry them — which costs ~0.4% against base64's 33%.
+
+  This is **our** storage format and is not compatible with git's binary
+  patches (git layers pack-delta, zlib and base85). When git has to read the
+  result, `srcs_diff --binary` emits a `GIT binary patch` block instead, via
+  `simple_rcs/gitpatch.py` — see [CLI Tools](CLI-Tools-en).
 
 ## What this means in practice
 

@@ -4,8 +4,10 @@
 
 ```
 simple_rcs/
-  simple_rcs.py          핵심 클래스 (1848줄) — 여기가 사실상 라이브러리 전체
+  simple_rcs.py          핵심 클래스 (2344줄) — 여기가 사실상 라이브러리 전체
   codec.py                포맷 프리미티브 (바이너리 인코딩, 해시, 이스케이핑)
+  matchers.py             diff 백엔드 레지스트리 (import 시점에 해석, 폴백 포함)
+  gitpatch.py             git 호환 바이너리 패치 출력 (내보내기 전용)
   pydifflib.py             프로덕션 diff 엔진 (StreamSequenceMatcher)
   pybsdiff.py              바이너리 델타 (BSDIFF40 호환)
   myersdiff.py             순수 파이썬 Myers 알고리즘 (참고/벤치마크용)
@@ -26,7 +28,7 @@ tools/
   bench_diff.py        diff 엔진 벤치마크 (시간 + 메모리)
   compare_memory_usage.py  메모리 사용량 비교 유틸
 
-tests/unit_tests/    pytest 스위트 (61개 테스트)
+tests/unit_tests/    pytest 스위트 (186개 테스트)
 docs/                 설계/벤치마크 메모
 scripts/              일회성 실험용 벤치마크 스크립트 (위키 백엔드 등)
 ```
@@ -46,12 +48,31 @@ scripts/              일회성 실험용 벤치마크 스크립트 (위키 백�
 | `sign_head(signer_callbacks)` | HEAD에 GPG 서명 추가 |
 | `verify(verifier_callbacks=None)` | 해시체인 + 서명 전체 검증 |
 | `verify_block_signature(...)` | 블록 하나의 서명만 검증 |
-| `get_content()` | 스트림 원본 바이트/텍스트 그대로 반환 |
+| `get_content()` | 스트림 전체를 문자열로 반환 |
+| `get_bytes()` | 스트림 전체를 바이트 그대로 반환 (`raw`/`base85` 블록이 섞여 있으면 이쪽) |
+
+생성자는 `durable`(기본 `True`)을 받는다 — 파일 경로 백엔드에서 커밋을
+`fsync`할지 여부다.
 
 내부적으로는 스트림을 끝에서부터 역방향으로 스캔하는 로직
 (`_load_head`, `_get_prev_block`)이 제일 중요한 부분이다. 파일 전체를
 메모리에 올리지 않고 필요한 블록만 읽어오기 때문에 히스토리가 길어져도
-메모리 사용량이 늘지 않는다.
+메모리 사용량이 늘지 않는다. 블록 경계는 `ver @` 마커를 찾은 뒤 `@`
+패리티로 확정한다 ([[Storage Format]]).
+
+쓰기 쪽은 `_rewrite_head`가 갈림길이다. 파일 경로 백엔드는
+`_atomic_rewrite_head`(prefix 복사 → 임시 파일 → `os.replace`)로 가고,
+메모리·호출자 스트림은 `_rewrite_head_in_place`로 간다. 파괴적 쓰기가
+코드베이스에 한 곳만 있도록 두 커밋 경로(`commit`/`sign_head`)가 모두
+여기를 지난다.
+
+## `gitpatch.py` — git 호환 바이너리 패치
+
+우리 저장 포맷(BSDIFF + 블록)은 다른 도구가 읽지 못한다. 이 모듈은 내보내기
+경로다 — 두 리비전을 복원한 뒤 `git diff --binary`가 쓰는 형태
+(`GIT binary patch` + `literal` 블록, zlib + git식 base85 줄 프레이밍)로
+감싸서 `git apply`가 소비할 수 있게 한다. `tools/srcs_diff.py --binary`가
+유일한 호출자다.
 
 ## `codec.py` — 상태 없는 포맷 프리미티브
 
