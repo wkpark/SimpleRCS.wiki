@@ -3,11 +3,39 @@
 SimpleRCS 안에는 diff 알고리즘이 여러 벌 있다. 왜 이렇게 많고, 실제로
 뭐가 돌아가고 있고, 나머지는 왜 아직도 붙어있는지를 정리한다.
 
-## 실제로 쓰이는 건 하나뿐이다
+## 어느 게 실제로 도는가
 
-`commit()`/`checkout()`이 델타를 계산할 때 부르는 건 `pydifflib.py`의
-`StreamSequenceMatcher` 딱 하나다. 나머지(Myers 계열, Cython 버전)는
-전부 `tools/bench_diff.py`를 통한 비교/벤치마크용으로만 존재한다.
+`matchers.py`가 import 시점에 백엔드 하나를 정하고, `commit()`/`checkout()`은
+그걸 쓴다. 순서는 이렇다.
+
+```
+SIMPLE_RCS_MATCHER (설정돼 있으면) -> Cython Myers (dmp -> ses) -> StreamSequenceMatcher
+```
+
+즉 **C 툴체인이 있어 Cython 확장이 빌드돼 있으면 기본 백엔드는 Cython
+Myers(`dmp_cython`)이고**, `StreamSequenceMatcher`는 그게 없을 때의 폴백이다.
+확인은 이렇게 한다.
+
+```python
+>>> from simple_rcs.matchers import ACTIVE_BACKEND
+>>> ACTIVE_BACKEND
+'dmp_cython'
+```
+
+폴백이 순수 파이썬 Myers 쌍둥이(`myersdiff_*.py`)로 가지 않는 것이 중요하다 —
+그쪽은 초기 구현 레퍼런스이고 서로 다른 입력에서 O(ND) 최악을 밟는다. 이름으로는
+선택할 수 있지만 폴백 대상은 아니다.
+
+`SIMPLE_RCS_MATCHER`에 넣는 이름은 `tools/bench_diff.py`가 출력하는 id와 같아서,
+벤치마크 결과를 그대로 설정으로 옮길 수 있다.
+
+```bash
+SIMPLE_RCS_MATCHER=ses_cython uv run tools/srcs_commit.py FILE -m msg
+```
+
+**백엔드를 바꾸면 저장되는 델타 바이트가 달라진다.** 똑같이 유효한 여러 opcode
+시퀀스 중 어느 것을 고르느냐가 달라지기 때문이다. 블록 해시는 저장 표현이 아니라
+논리적 전체 내용을 덮으므로, 백엔드를 갈아도 기존 이력의 검증은 계속 통과한다.
 
 ## StreamSequenceMatcher가 하는 일
 
@@ -39,33 +67,50 @@ O(ND) 알고리즘의 약점은 두 입력이 많이 다를 때 성능이 나빠
 
 ## Cython 버전 (`_myersdiff_ses.pyx`, `_myersdiff_dmp.pyx`)
 
-위 두 Myers 구현을 그대로 Cython으로 포팅한 것. 순수 파이썬 대비
-15~26배 빠르다는 걸 벤치마크로 확인했지만, 지금은 커밋 경로에
-연결돼 있지 않다. `pyproject.toml`의 `ext-modules`에 등록돼 있어서
-`uv sync` 시 같이 빌드된다.
+위 두 Myers 구현을 Cython으로 포팅한 것이고, **기본 백엔드가 바로 이것이다.**
+`pyproject.toml`의 `ext-modules`에 등록돼 있어 `uv sync` 시 함께 빌드되며,
+`setup.py`가 컴파일 실패를 경고로 낮추므로 툴체인이 없는 환경에서도 설치는
+된다 — 그 경우 `StreamSequenceMatcher`로 폴백한다.
 
-## 실측: 어느 게 실제로 더 빠른가
+## 실측
 
-`docs/parser_benchmark.md`에 있는 벤치마크 결과를 요약하면:
+`uv run tools/bench_diff.py --size 200 --diff-ratio 0.1 --runs 3`
+(2,409줄, 10% 변경):
 
-- 작은 델타 블록(수백 바이트) 기준으로는 파서/diff 엔진 간 차이가
-  체감되지 않는다 — 오차범위 안.
-- 블록이 커질수록(1.6KB → 92KB) 차이가 벌어진다. 이건 diff 엔진
-  자체보다는 블록 파싱 쪽 얘기지만, 같은 원리로 "큰 입력에서 벌어지는
-  격차"가 diff 엔진 선택에도 그대로 적용된다.
-- Cython 포팅은 순수 파이썬 대비 5~10배 단축이 현실적인 범위 — 파이썬
-  바이트코드 디스패치 오버헤드를 없애는 효과가 크다.
+| 엔진 | 시간 | Peak | 비고 |
+|---|---|---|---|
+| Myers DMP (Cython) | **3.3 ms** | 657 KB | 기본 백엔드 |
+| Myers SES (Cython) | 3.9 ms | 787 KB | |
+| `difflib` (stdlib) | 26.8 ms | 338 KB | 벤치마크 기준선 |
+| `StreamSequenceMatcher` | 47.4 ms | 1,146 KB | 폴백 |
+| Myers DMP (순수 파이썬) | 983.6 ms | 660 KB | |
+| Myers SES (순수 파이썬) | 990.8 ms | 700 KB | |
+| Myers (linked-list) | 1,295.2 ms | 7,101 KB | |
+
+읽을 점 셋이다.
+
+- **Cython Myers가 폴백보다 ~14배 빠르다.** 기본 백엔드가 그쪽인 이유다.
+- 같은 알고리즘인데 순수 파이썬은 ~300배 느리다 (983.6 → 3.3 ms). 이게
+  `myersdiff_*.py`가 폴백 대상이 아닌 이유고, 이 입력이 O(ND)에 불리한
+  조건(서로 다른 줄이 많음)이라 격차가 더 벌어진다.
+- 네 엔진 모두 opcode 3개로 같은 결과를 낸다 — 속도 차이지 품질 차이가 아니다.
+
+이 수치는 이 파라미터·이 머신 기준이다. 다른 크기·변경비율에서는
+`tools/bench_diff.py`를 직접 돌려 확인할 것.
+
+> `docs/parser_benchmark.md`는 **블록 파서**(regex vs no_regex) 이야기이고
+> 여기 diff 엔진 비교와는 다른 측정이다. 그 문서의 "Cython 5~10배"는 파서를
+> 포팅했을 때의 *추정치*이며 파서 포팅은 착수되지 않았다.
 
 ## 그럼 뭘 써야 하나
 
-- 지금 그대로 써도 된다. `StreamSequenceMatcher`는 이미 프로덕션
-  경로에서 검증됐고, 일반적인 텍스트 편집(줄 단위 수정)에서는
-  최단 편집 거리와 실질적으로 차이가 안 난다.
-- Myers 계열(특히 Cython 버전)이 의미 있어지는 시점은 "정확히 최소
-  편집 스크립트가 필요하다"거나, "대량의 델타를 배치로 재계산해야
-  한다" 같은 특수한 요구가 생겼을 때다.
-- 새로 diff 알고리즘을 붙이고 싶다면 `tools/bench_diff.py`가 이미
-  비교 프레임을 갖추고 있으니 거기에 케이스를 추가해서 실측부터
+- 기본값 그대로 두면 된다. 툴체인이 있으면 Cython Myers가, 없으면
+  `StreamSequenceMatcher`가 자동으로 잡힌다.
+- 폴백으로 돌고 있는데 커밋이 느리다면 확장이 빌드됐는지부터 본다
+  (`ACTIVE_BACKEND` 확인). `SIMPLE_RCS_MATCHER`로 강제할 수도 있다.
+- 순수 파이썬 Myers를 프로덕션에 쓰지 말 것 — 이름으로 선택은 되지만
+  레퍼런스 구현이고 O(ND) 최악에 노출된다.
+- 새 알고리즘을 붙이려면 `tools/bench_diff.py`에 케이스를 추가해 실측부터
   하는 걸 권한다.
 
 ## 직접 비교해보기
@@ -80,3 +125,7 @@ uv run tools/bench_diff.py
 ```bash
 uv run tools/srcs_diff.py <파일> --engine ses   # 또는 dmp, pydifflib, myers, difflib
 ```
+
+`srcs_diff --engine`의 이름(`ses`/`dmp`/...)은 이 도구 전용이고,
+`SIMPLE_RCS_MATCHER`가 받는 이름(`ses_cython`/`dmp_cython`/`stream`/...)과는
+다르다. 헷갈리면 `bench_diff.py`가 출력하는 id 쪽이 환경변수용이다.

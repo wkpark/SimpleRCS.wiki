@@ -4,12 +4,41 @@ There are several diff algorithms living inside SimpleRCS. Here's why
 there are so many, which one actually runs, and why the rest are still
 sitting there.
 
-## Only one is actually wired in
+## Which one actually runs
 
-`commit()`/`checkout()` compute deltas through exactly one engine:
-`StreamSequenceMatcher` in `pydifflib.py`. Everything else — the Myers
-family, the Cython versions — exists purely for comparison through
-`tools/bench_diff.py`.
+`matchers.py` resolves one backend at import time, and that is what
+`commit()`/`checkout()` use. The order is:
+
+```
+SIMPLE_RCS_MATCHER (if set) -> Cython Myers (dmp -> ses) -> StreamSequenceMatcher
+```
+
+So when a C toolchain was available and the extensions got built, **the
+default backend is the Cython Myers matcher (`dmp_cython`)**;
+`StreamSequenceMatcher` is the fallback for when they were not. Check it with:
+
+```python
+>>> from simple_rcs.matchers import ACTIVE_BACKEND
+>>> ACTIVE_BACKEND
+'dmp_cython'
+```
+
+Note what the fallback is *not*: the pure-Python Myers twins
+(`myersdiff_*.py`). Those are first-cut reference implementations that hit an
+O(ND) worst case on dissimilar inputs. They stay selectable by name, never by
+fallback.
+
+The names `SIMPLE_RCS_MATCHER` accepts match the ids `tools/bench_diff.py`
+prints, so a benchmark run turns into a setting directly:
+
+```bash
+SIMPLE_RCS_MATCHER=ses_cython uv run tools/srcs_commit.py FILE -m msg
+```
+
+**Switching backends changes the stored delta bytes**, since it changes which
+of several equally valid opcode sequences a delta is built from. Block hashes
+cover the logical content rather than the stored representation, so existing
+history stays verifiable across the switch.
 
 ## What StreamSequenceMatcher does
 
@@ -46,35 +75,55 @@ scenario.
 
 ## The Cython versions (`_myersdiff_ses.pyx`, `_myersdiff_dmp.pyx`)
 
-Direct Cython ports of the two Myers implementations above. Benchmarks
-show they're 15–26x faster than their pure-Python equivalents, but
-they're not connected to the commit path today. They're registered in
-`pyproject.toml`'s `ext-modules`, so they get built as part of `uv sync`.
+Direct Cython ports of the two Myers implementations above, and **this is the
+default backend**. They are registered in `pyproject.toml`'s `ext-modules` so
+`uv sync` builds them, and `setup.py` downgrades a failed compile to a warning
+— an install without a toolchain still works, it just falls back to
+`StreamSequenceMatcher`.
 
-## Real numbers: what's actually faster
+## Real numbers
 
-Summarizing the benchmark results in `docs/parser_benchmark.md`:
+`uv run tools/bench_diff.py --size 200 --diff-ratio 0.1 --runs 3`
+(2,409 lines, 10% changed):
 
-- For small delta blocks (a few hundred bytes), the difference between
-  parsers/diff engines isn't really noticeable — well within noise.
-- The gap widens as blocks get bigger (1.6KB → 92KB). That's mostly about
-  block parsing rather than the diff engine itself, but the same
-  underlying pattern — "the gap widens on large input" — applies to diff
-  engine choice too.
-- Cython porting realistically buys 5–10x over pure Python, mostly by
-  eliminating Python bytecode dispatch overhead in the inner loop.
+| Engine | Time | Peak | |
+|---|---|---|---|
+| Myers DMP (Cython) | **3.3 ms** | 657 KB | default backend |
+| Myers SES (Cython) | 3.9 ms | 787 KB | |
+| `difflib` (stdlib) | 26.8 ms | 338 KB | benchmark baseline |
+| `StreamSequenceMatcher` | 47.4 ms | 1,146 KB | fallback |
+| Myers DMP (pure Python) | 983.6 ms | 660 KB | |
+| Myers SES (pure Python) | 990.8 ms | 700 KB | |
+| Myers (linked-list) | 1,295.2 ms | 7,101 KB | |
+
+Three things to read out of it:
+
+- **The Cython Myers is ~14x faster than the fallback**, which is why it is
+  the default.
+- The same algorithm in pure Python is ~300x slower (983.6 → 3.3 ms). That is
+  why `myersdiff_*.py` is not a fallback target, and this input is unfavourable
+  for O(ND) (many differing lines), which widens the gap further.
+- All four produce the same 3 opcodes — this is a speed difference, not a
+  quality one.
+
+These numbers are for these parameters on this machine. Run
+`tools/bench_diff.py` for other sizes and change ratios.
+
+> `docs/parser_benchmark.md` is about the **block parser** (regex vs
+> no_regex), a different measurement from this one. Its "5–10x from Cython"
+> is an *estimate* for porting the parser, and that port was never done.
 
 ## So what should you actually use
 
-- Keep using what's there. `StreamSequenceMatcher` is already proven on
-  the production path, and for ordinary line-level text edits, the
-  practical difference from a minimal edit script is negligible.
-- The Myers family (especially the Cython versions) starts to matter when
-  you have a specific need for a provably minimal edit script, or you're
-  recomputing a large batch of deltas offline.
-- If you want to wire in a new diff algorithm, `tools/bench_diff.py`
-  already has the comparison harness — add your case there and measure
-  before deciding anything.
+- Leave the default alone. With a toolchain you get the Cython Myers, without
+  one you get `StreamSequenceMatcher`, automatically.
+- If commits feel slow, check whether you are on the fallback
+  (`ACTIVE_BACKEND`) before anything else. `SIMPLE_RCS_MATCHER` can force a
+  choice.
+- Do not run the pure-Python Myers in production — selectable by name, but
+  they are reference implementations exposed to the O(ND) worst case.
+- To wire in a new algorithm, add a case to `tools/bench_diff.py` and measure
+  first.
 
 ## Try it yourself
 

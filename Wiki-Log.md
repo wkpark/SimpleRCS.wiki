@@ -100,3 +100,38 @@ Append-only ingest history for this wiki.
   `--binary` example is a verified `git apply` / `git apply -R` round-trip.
   The inconsistency it exposed (three tools take the `.srcs` path, two take the
   tracked file, one takes either) is recorded rather than papered over.
+
+## [2026-08-28] review | Full wiki review against source, diff-engine claims corrected
+
+- Source: `simple_rcs/matchers.py` (`DEFAULT_ORDER`, `ACTIVE_BACKEND`,
+  `SIMPLE_RCS_MATCHER`), a live `uv run tools/bench_diff.py --size 200
+  --diff-ratio 0.1 --runs 3`, `tools/srcs_diff.py` argparse,
+  `docs/parser_benchmark.md`, `simple_rcs/adapters.py`
+- Tier: Current system
+- Updated: [[Diff Engines]], [[Source Code Map]] and their `-en`
+  counterparts; [[Storage Format]] (+`-en`) diagram; [[Wiki Backend Design]];
+  [Home (English)](Home-en)
+- Notes: The largest finding was that [[Diff Engines]] had the backend story
+  exactly backwards. It said `StreamSequenceMatcher` was the only engine on the
+  commit path and the Cython Myers matchers were benchmark-only. `matchers.py`
+  resolves `dmp_cython` -> `ses_cython` -> `stream`, and `ACTIVE_BACKEND` is
+  `dmp_cython` wherever the extensions built — the Cython matcher is the
+  default and `StreamSequenceMatcher` is the fallback. The same wrong claim was
+  duplicated in [[Source Code Map]], found by grepping the corrected phrases
+  across every page rather than trusting the first fix.
+- The page also carried three unrelated measurements as one: an unsourced
+  "Cython is 15-26x faster", the parser page's 10-28x (regex vs no_regex), and
+  its 5-10x (an *estimate* for a parser port that was never done). Replaced
+  with a fresh benchmark run: Cython DMP 3.3 ms, StreamSequenceMatcher 47.4 ms,
+  pure-Python DMP 983.6 ms, all producing identical opcodes.
+- [[Wiki Backend Design]] §3 described the in-place tail rewrite as how commits
+  work, which the storage-backend comparison in §4 rests on. Annotated rather
+  than rewritten: that is now only the memory/caller-stream path, so the
+  "filesystem is native" reasoning now fits the Large Object adapter better
+  than the filesystem. The §5 measurements are unaffected because the benchmark
+  scripts use `SimpleRCS(None)`.
+- Added a `flowchart` of the commit write path to [[Storage Format]] (+`-en`):
+  the two backends now diverge, and which one overwrites live data is the point
+  a reader most needs to see at a glance.
+- Link check: every `[[wiki link]]` and inter-page Markdown link resolves to an
+  existing flat page. No nested paths, no orphans, no secrets found.

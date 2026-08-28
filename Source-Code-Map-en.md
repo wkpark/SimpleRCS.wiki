@@ -94,10 +94,12 @@ arguments.
   a diff-match-patch-style offset-based version. Both guarantee minimal
   edit distance, but their performance diverges depending on the input
   characteristics.
-- **`_myersdiff_{ses,dmp}.pyx`** — straight Cython ports of the two above.
-  15–26x faster than the pure-Python versions, but not wired into the
-  commit path today — they're exercised through `tools/bench_diff.py`
-  only.
+- **`_myersdiff_{ses,dmp}.pyx`** — Cython ports of the two above, and **the
+  default backend when they were built** (`matchers.py` resolves
+  `dmp_cython` -> `ses_cython` -> `stream` at import). Measured ~14x faster
+  than the `StreamSequenceMatcher` fallback and ~300x faster than the same
+  algorithm in pure Python. The pure-Python twins are selectable by name but
+  are never a fallback target.
 
 Why there are this many, and what you'd actually reach for, is covered in
 more depth in [Diff Engines](Diff-Engines-en).

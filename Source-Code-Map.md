@@ -92,9 +92,12 @@ base64/base85/raw 지원), `@...@` 값 안의 `@` 이스케이핑, v2 블록 해
   SES(최단 편집 스크립트) 변형과 diff-match-patch 스타일 offset 기반
   변형 두 가지가 있다. 둘 다 최단 편집 거리를 보장하지만, 서로
   다른 입력 특성에서 성능이 갈린다.
-- **`_myersdiff_{ses,dmp}.pyx`** — 위 두 개를 Cython으로 그대로 포팅한
-  것. 순수 파이썬 대비 15~26배 빠르지만, 현재 커밋 경로에는 연결돼
-  있지 않고 `tools/bench_diff.py`로만 쓰인다.
+- **`_myersdiff_{ses,dmp}.pyx`** — 위 두 개를 Cython으로 포팅한 것.
+  **빌드돼 있으면 이게 기본 백엔드다** (`matchers.py`가 import 시점에
+  `dmp_cython` → `ses_cython` → `stream` 순으로 해석). 실측으로 폴백인
+  `StreamSequenceMatcher`보다 ~14배, 같은 알고리즘의 순수 파이썬 구현보다
+  ~300배 빠르다. 순수 파이썬 쌍둥이는 폴백 대상이 아니라 이름으로만
+  선택된다.
 
 왜 이렇게 여러 벌이 존재하는지, 실제로 뭘 써야 하는지는
 [[Diff Engines]]에서 더 깊게 다룬다.

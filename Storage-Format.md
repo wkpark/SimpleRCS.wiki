@@ -75,6 +75,30 @@ HEAD를 찾는 코드가 이 규칙에 기대고 있다.
 
 ## 커밋할 때 디스크에서 일어나는 일
 
+```mermaid
+flowchart TD
+    C["commit()"] --> B1["구 HEAD를 델타 블록으로<br/>_format_block(is_delta=True)"]
+    B1 --> B2["새 내용을 전문 블록으로<br/>_format_block(is_delta=False)"]
+    B2 --> D{"_rewrite_head<br/>file_path가 있고<br/>핸들을 우리가 소유하는가"}
+
+    D -- "예: 파일 경로" --> A1["_copy_prefix<br/>[0, HEAD 시작) 을 temp로 복사"]
+    A1 --> A2["temp에 두 블록 이어쓰기"]
+    A2 --> A3["fsync(temp)<br/>durable일 때만"]
+    A3 --> A4["os.replace(temp, 원본)<br/>원자적 교체"]
+    A4 --> A5["스트림 재오픈 + HEAD 캐시 무효화"]
+    A5 --> A6["fsync(디렉토리)<br/>durable일 때만"]
+
+    D -- "아니오: BytesIO / caller 스트림" --> I1["seek(HEAD 시작)"]
+    I1 --> I2["write(두 블록)"]
+    I2 --> I3["truncate()"]
+
+    classDef safe fill:#e8f5e9,stroke:#2e7d32
+    classDef risky fill:#ffebee,stroke:#c62828
+    class A4 safe
+    class I2 risky
+```
+
+
 `commit()`은 두 블록을 만든다.
 
 1. 지금 HEAD를 델타 블록 형태로 다시 인코딩한다 (`is_delta=True`로

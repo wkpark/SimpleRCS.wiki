@@ -25,6 +25,11 @@ If you're starting from scratch, go top to bottom.
 
 - [[Wiki Backend Design]] (Korean only) — what it takes to use SimpleRCS as the version
   engine behind a wiki, with real storage-backend benchmarks
+- [[Write Durability]] (Korean only) — what survives an interrupted commit, measured,
+  with RCS/git/hg compared (its §8 recommendation was overturned by the page below)
+- [[Plan Atomic Commit]] (Korean only) — installing a commit with a temp file and
+  `os.replace`. Cheaper than RCS's full rewrite because HEAD is stored last, so the
+  unchanged part is a shared prefix. Implemented
 
 ## Korean
 

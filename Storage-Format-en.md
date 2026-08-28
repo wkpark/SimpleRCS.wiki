@@ -77,6 +77,30 @@ so the hash has to stay the same, or the chain breaks.
 
 ## What happens on disk during a commit
 
+```mermaid
+flowchart TD
+    C["commit()"] --> B1["old HEAD as a delta block<br/>_format_block(is_delta=True)"]
+    B1 --> B2["new content as a full-text block<br/>_format_block(is_delta=False)"]
+    B2 --> D{"_rewrite_head<br/>is there a file_path,<br/>and do we own the handle?"}
+
+    D -- "yes: file path" --> A1["_copy_prefix<br/>copy [0, HEAD start) into a temp file"]
+    A1 --> A2["append both blocks to the temp file"]
+    A2 --> A3["fsync(temp)<br/>only when durable"]
+    A3 --> A4["os.replace(temp, original)<br/>atomic swap"]
+    A4 --> A5["reopen the stream, drop the HEAD cache"]
+    A5 --> A6["fsync(directory)<br/>only when durable"]
+
+    D -- "no: BytesIO / caller stream" --> I1["seek(HEAD start)"]
+    I1 --> I2["write(both blocks)"]
+    I2 --> I3["truncate()"]
+
+    classDef safe fill:#e8f5e9,stroke:#2e7d32
+    classDef risky fill:#ffebee,stroke:#c62828
+    class A4 safe
+    class I2 risky
+```
+
+
 `commit()` builds two blocks:
 
 1. Re-encode the current HEAD as a delta block (`_format_block` with
