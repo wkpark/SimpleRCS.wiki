@@ -24,7 +24,9 @@ SimpleRCS는 문서 하나를 관리하기 위한 초경량 스트림 기반 버
 - [[Wiki Backend Design]] — SimpleRCS를 위키 시스템의 버전 관리 엔진으로
   쓸 때 뭘 보강해야 하는지, DB 백엔드별 실측 포함
 - [[Write Durability]] — 커밋 도중 끊기면 어디까지 살릴 수 있나. RCS/git/hg
-  안전장치 비교와 저널 도입 검토
+  안전장치 비교와 실측 (§8 권장은 [[Plan Atomic Commit]]으로 뒤집혔다)
+- [[Plan Atomic Commit]] — 커밋을 temp + `os.replace`로 원자적으로 설치한다.
+  HEAD가 뒤에 있어 prefix가 공유되므로 RCS식 전체 재작성보다 싸다. 구현 완료
 
 ## English
 
